@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 Andrii Co.
+# SPDX-License-Identifier: PolyForm-Small-Business-1.0.0
+name: Prove Rattle code
+description: Prove and test a Rattle project, mark what fails on the pull request's lines, and refuse unproved code.
+author: Andrii Co.
+branding:
+  icon: shield
+  color: orange
+
+inputs:
+  targets:
+    description: The Bazel targets to prove, separated by spaces.
+    default: //...
+  working-directory:
+    description: The project's folder, which has MODULE.bazel.
+    default: .
+  test:
+    description: Also run the tests of those targets.
+    default: "true"
+  allow-unproved:
+    description: "Pass even if something that was built, or a crate below it, has proved = False or unproved modules. They are listed either way."
+    default: "false"
+  recheck-library:
+    description: Check the proofs of Rattle's logic and standard library too, in place of taking the release's recorded results. It takes about 25 minutes and needs 16 GB of memory, so it suits a scheduled run.
+    default: "false"
+  cache:
+    description: Keep Bazel's downloads, and the results of the project's proofs, in GitHub's cache.
+    default: "true"
+  bazel-args:
+    description: More options for Bazel, separated by spaces.
+    default: ""
+
+outputs:
+  result:
+    description: "proved, unproved (it was built, but not all of it is proved) or failed."
+    value: ${{ steps.prove.outputs.result }}
+  proved:
+    description: How many of the project's crates were proved.
+    value: ${{ steps.prove.outputs.proved }}
+  unproved:
+    description: "The targets that aren't wholly proved, one to a line."
+    value: ${{ steps.prove.outputs.unproved }}
+  axioms:
+    description: "The axioms that the programs' verdicts depend on, one to a line."
+    value: ${{ steps.prove.outputs.axioms }}
+
+runs:
+  using: composite
+  steps:
+    - name: Look at the project
+      id: plan
+      shell: bash
+      env:
+        INPUT_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_TEST: ${{ inputs.test }}
+        INPUT_ALLOW_UNPROVED: ${{ inputs.allow-unproved }}
+        INPUT_RECHECK: ${{ inputs.recheck-library }}
+        INPUT_CACHE: ${{ inputs.cache }}
+      run: bash "$GITHUB_ACTION_PATH/prove.sh" plan
+
+    - name: Look for Bazel's downloads in the cache
+      id: downloads
+      if: ${{ inputs.cache == 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.plan.outputs.downloads }}
+        key: ${{ steps.plan.outputs.downloads-key }}
+        restore-keys: ${{ steps.plan.outputs.downloads-prefix }}
+
+    # Not for recheck-library: its results are 7 GB, and those of an earlier run wouldn't be checked in this one.
+    - name: Look for earlier proofs in the cache
+      id: proofs
+      if: ${{ inputs.cache == 'true' && inputs.recheck-library != 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.plan.outputs.proofs }}
+        key: ${{ steps.plan.outputs.proofs-key }}
+        restore-keys: ${{ steps.plan.outputs.proofs-prefix }}
+
+    - name: Prove
+      id: prove
+      shell: bash
+      env:
+        INPUT_TARGETS: ${{ inputs.targets }}
+        INPUT_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_TEST: ${{ inputs.test }}
+        INPUT_ALLOW_UNPROVED: ${{ inputs.allow-unproved }}
+        INPUT_RECHECK: ${{ inputs.recheck-library }}
+        INPUT_BAZEL_ARGS: ${{ inputs.bazel-args }}
+        RATTLE_DOWNLOADS: ${{ steps.plan.outputs.downloads }}
+        RATTLE_PROOFS: ${{ steps.plan.outputs.proofs }}
+      run: bash "$GITHUB_ACTION_PATH/prove.sh" prove
+
+    # Kept after a failure too: what did check needn't be checked again.
+    - name: Keep Bazel's downloads
+      if: ${{ always() && inputs.cache == 'true' && steps.prove.outputs.ran == 'true' && steps.downloads.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.plan.outputs.downloads }}
+        key: ${{ steps.plan.outputs.downloads-key }}
+
+    - name: Keep the proofs
+      if: ${{ always() && inputs.cache == 'true' && inputs.recheck-library != 'true' && steps.prove.outputs.ran == 'true' && steps.proofs.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.plan.outputs.proofs }}
+        key: ${{ steps.plan.outputs.proofs-key }}

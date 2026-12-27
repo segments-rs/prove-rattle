@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Andrii Co.
+# SPDX-License-Identifier: PolyForm-Small-Business-1.0.0
+#
+# This action on GitHub's own runners, on a project that rattle-new makes there.
+name: test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: segments-rs/setup-rattle@v1
+      - run: rattle-new hello
+      - uses: ./
+        with:
+          working-directory: hello
